@@ -1,4 +1,10 @@
-# Document Intelligence Master Venue Worker 🏛️
+> ## What is this template all about?
+>
+> A production-ready starter kit that comes with the routine checks already in place — CI build, commit-message and pull-request title validation, and automated dependency updates. It lets you start from working functionality rather than wiring the basics from scratch.
+
+---
+
+# Document Intelligence Master Venue Worker
 
 Master venue catalog loader on the iQ Key Value platform. A scheduled ingest worker — it loads scraped venue records into the master catalog and generates their embeddings — backed by PostgreSQL, S3, and RabbitMQ.
 
@@ -184,7 +190,7 @@ Please read our [Contributing Guidelines](.github/CONTRIBUTING.md) and [Code of 
 
 ---
 
-## 🧩 Architecture
+## Architecture
 
 - **Persistence**: MyBatis with XML mappers + PostgreSQL; writes `public.master_venue*` only, never a tenant schema
 - **Ingest pipeline**: a scheduled poller (`iqkv.ingest.poll-interval`) scans `iqkv.ingest.dir`, loads each record folder (`venue.json` + `assets/`) into the master catalog, and embeds it via Ollama — providers are toggled per source with `iqkv.ingest.source.<key>.enabled`
