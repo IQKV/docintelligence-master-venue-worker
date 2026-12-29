@@ -8,23 +8,17 @@
 
 Master venue catalog loader on the iQ Key Value platform. A scheduled ingest worker — it loads scraped venue records into the master catalog and generates their embeddings — backed by PostgreSQL, S3, and RabbitMQ.
 
-## Service Role
+## What this service does
 
-This is the batch half of the master catalog pipeline — the **companion worker** (asynchronous sibling service) to `docintelligence-catalog-service`, not a sidecar. It exposes no inbound HTTP API beyond Actuator health; every cycle is driven by a scheduled poller, not an inbound request.
+This worker fills the master venue catalog from the outside world. It watches a shared ingest folder that the scrapers drop records into, and every so often it picks up whatever is ready — loading the venue, its provider identity and its photos into the master catalog and leaving them searchable. It runs on a timer rather than on requests, so there is no caller waiting on it.
 
-1. **Poll** — on a fixed delay (`iqkv.ingest.poll-interval`, default 30 minutes) the scheduler scans the ingest tree at `iqkv.ingest.dir` — a volume shared with the scraper, holding one record folder per venue (`venue.json` plus an `assets/` folder).
-2. **Load** — each ready record is upserted into the master catalog: the venue row, its external identity, and its assets, uploaded to MinIO. The scraped folder is removed once everything is written; a record that fails stays on disk and is retried on the next cycle.
-3. **Embed** — each ingested venue is embedded at ingest time via Ollama (`nomic-embed-text`) and the vector persisted through `MasterVenueMapper#updateEmbedding`. A backfill pass re-embeds any rows whose `embedding` column is still `NULL`.
+**Polls the ingest tree** — on a fixed delay (`iqkv.ingest.poll-interval`, default 30 minutes) it scans a shared volume holding one folder per venue: a `venue.json` record plus an `assets/` folder. Scrapers are enabled per source with `iqkv.ingest.source.<key>.enabled` (for example `tagvenue`).
 
-Providers are enabled per source via `iqkv.ingest.source.<key>.enabled` (e.g. `tagvenue`). Embedding failures are logged and swallowed — the venue stays searchable by keyword and is picked up by the next backfill.
+**Loads each record into the catalog** — the venue row, its external identity and its assets are upserted into the master catalog, with the assets copied into object storage. A folder that loaded cleanly is removed; one that failed stays on disk and is retried on the next cycle, so nothing is lost.
 
-The worker never reads or writes a tenant schema, and it never runs migrations.
+**Keeps venues searchable** — each ingested venue is embedded with Ollama (`nomic-embed-text`) as it is loaded, and a backfill pass re-embeds any row that was missed. If embedding fails, the venue is still written and stays searchable by keyword until the next pass.
 
-### Shared Infrastructure
-
-The worker deliberately shares the PostgreSQL instance and the RabbitMQ broker with the rest of the product, and reads its input from the same S3 bucket the scrapers write to. This is a conscious exception to the platform's self-contained-service rule, traded for simplicity inside a single product boundary.
-
-DDL for the master catalog tables stays with `docintelligence-catalog-service` (its `system/master.xml` changelog); this worker is only the write owner of those rows. What the two share is data, not a host: they run as separate deployables with independent lifecycles — the catalog service scales on API traffic, this worker on ingest cycles. That is what makes it a **companion service** rather than a sidecar.
+**Runs beside the catalog, not inside it** — a companion worker to `docintelligence-catalog-service`: a separate deployable that shares the PostgreSQL instance, the RabbitMQ broker and the S3 bucket, scaling on ingest cycles while the catalog scales on API traffic. DDL for the master catalog tables stays with the catalog service; this worker is only the write owner of those rows. It never touches a tenant schema and never runs migrations.
 
 ## About
 

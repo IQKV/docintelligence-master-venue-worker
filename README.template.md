@@ -2,11 +2,17 @@
 
 A scheduled ingest companion worker on the iQ Key Value platform, backed by PostgreSQL, S3, and RabbitMQ.
 
-## Service Role
+## What this service does
 
-The service is the **companion worker** (asynchronous sibling service) to the service that owns the control-plane API — not a sidecar. It exposes no inbound HTTP API beyond Actuator health; every cycle is driven by a scheduled poller, not an inbound request. Each cycle scans the shared ingest tree, loads every ready venue record into the master catalog tables (uploading its assets to object storage), and generates its embedding. Reads and writes go through MyBatis.
+This worker is the batch half of the catalog pipeline. On a timer, not on requests, it scans a shared ingest folder, loads every ready venue record into the master catalog — uploading its assets to object storage — and generates its embedding so the venue is searchable. Reads and writes go through MyBatis.
 
-It is expected to share its PostgreSQL instance and RabbitMQ broker with the service that hands it work, rather than owning them outright — a deliberate exception to the platform's self-contained-service rule, traded for simplicity inside a single product boundary. Schema migrations, including the master catalog DDL, stay with that service. What the two share is data, not a host: they run as separate deployables, with independent lifecycles and their own scaling axes.
+**Polls the ingest tree** — on a fixed delay (`iqkv.ingest.poll-interval`, default 30 minutes) it scans a shared volume holding one folder per venue: a `venue.json` record plus an `assets/` folder. Scrapers are enabled per source with `iqkv.ingest.source.<key>.enabled`.
+
+**Loads each record into the catalog** — the venue row, its external identity and its assets are upserted into the master catalog, with the assets copied into object storage. A folder that loaded cleanly is removed; one that failed stays on disk and is retried on the next cycle, so nothing is lost.
+
+**Keeps venues searchable** — each ingested venue is embedded with Ollama (`nomic-embed-text`) as it is loaded, and a backfill pass re-embeds any row that was missed. Embedding failures are logged and swallowed, so the venue is still written and stays searchable by keyword.
+
+**Runs beside the control-plane service, not inside it** — a companion worker rather than a sidecar: a separate deployable that shares the PostgreSQL instance and RabbitMQ broker with the service that hands it work, scaling on ingest cycles while that service scales on API traffic. Schema migrations, including the master catalog DDL, stay with that service.
 
 ## About
 
